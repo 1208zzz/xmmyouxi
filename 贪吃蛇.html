@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>贪吃蛇</title>
+<style>
+  html, body {
+    height: 100%; margin: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: #f2f2f2;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+
+  .stage {
+    position: relative;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, .12);
+  }
+
+  canvas { display: block; background: #fff; }
+
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, .94);
+  }
+
+  .overlay.hidden { display: none; }
+
+  .panel { text-align: center; padding: 24px; }
+
+  .panel.hidden { display: none; }
+
+  h1 { margin: 0 0 6px; font-size: 34px; color: #1e1e1e; letter-spacing: 4px; }
+  h2 { margin: 0 0 10px; font-size: 24px; color: #1e1e1e; }
+
+  .sub { margin: 0 0 26px; font-size: 14px; color: #888; }
+
+  button {
+    display: block;
+    width: 208px;
+    margin: 10px auto 0;
+    padding: 11px 0;
+    font-size: 15px;
+    font-family: inherit;
+    color: #fff;
+    background: #1e1e1e;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background .15s, transform .1s;
+  }
+
+  button:hover { background: #3d3d3d; }
+  button:active { transform: scale(.97); }
+
+  button.ghost {
+    color: #1e1e1e;
+    background: #fff;
+    border: 1px solid #d5d5d5;
+    font-size: 14px;
+  }
+  button.ghost:hover { background: #f5f5f5; }
+
+  .hint {
+    margin: 16px auto 0;
+    font-size: 12px;
+    line-height: 1.7;
+    color: #8a8a8a;
+    max-width: 260px;
+  }
+
+  #over-score { margin: 0 0 22px; font-size: 15px; color: #555; }
+
+  /* 游戏内的退出按钮：右上角小按钮，不遮挡场地 */
+  .exit-btn {
+    position: absolute;
+    top: 9px;
+    right: 10px;
+    width: 62px;
+    margin: 0;
+    padding: 5px 0;
+    font-size: 12px;
+    color: #3c3c3c;
+    background: #f4f4f4;
+    border: 1px solid #e2e2e2;
+    border-radius: 6px;
+  }
+  .exit-btn:hover { background: #e8e8e8; }
+  .exit-btn.hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <canvas id="cv"></canvas>
+
+  <button id="btn-exit" class="exit-btn hidden">退出</button>
+
+  <div id="overlay" class="overlay">
+    <!-- 开始 -->
+    <div id="panel-start" class="panel">
+      <h1>贪吃蛇</h1>
+      <p class="sub">方向键 / WASD 控制</p>
+      <button id="btn-start">开始游戏</button>
+    </div>
+
+    <!-- 模式选择 -->
+    <div id="panel-mode" class="panel hidden">
+      <h2>选择模式</h2>
+      <button class="btn-mode" data-mode="easy">简单模式</button>
+      <button class="btn-mode" data-mode="hard">困难模式</button>
+      <p class="hint">简单：撞墙从对面穿出<br>困难：撞墙立即结束</p>
+      <button id="btn-mode-back" class="ghost">返回</button>
+    </div>
+
+    <!-- 游戏中点退出后的确认 -->
+    <div id="panel-pause" class="panel hidden">
+      <h2>退出游戏</h2>
+      <p id="pause-info" class="sub">当前模式：简单</p>
+      <button id="btn-pause-mode">选择游戏难度</button>
+      <button id="btn-pause-home" class="ghost">回到主页</button>
+    </div>
+
+    <!-- 结束 -->
+    <div id="panel-over" class="panel hidden">
+      <h2>游戏结束</h2>
+      <p id="over-score">得分 0</p>
+      <button class="btn-mode" data-mode="easy">简单模式再来</button>
+      <button class="btn-mode" data-mode="hard">困难模式再来</button>
+      <button id="btn-menu" class="ghost">返回开始界面</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- 基础参数 ----------
+const CELL = 24;
+const COLS = 25, ROWS = 22;
+const TOP = 40;
+const W = CELL * COLS;
+const H = CELL * ROWS + TOP;
+const STEP_MS = 100;
+
+// ---------- 配色 ----------
+const WHITE = "#ffffff";
+const GRID = "#e8e8e8";
+const BODY = "#1e1e1e";
+const BODY_LIGHT = "#5a5a5a";
+const LINK_DARK = "#0a0a0a";
+const HEAD_COLOR = "#0f0f0f";
+const EYE = "#f5f5f5";
+const FOOD = "#dc3232";
+const TEXT_CLR = "#3c3c3c";
+const TEXT_DIM = "#9a9a9a";
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const DPR = window.devicePixelRatio || 1;
+cv.width = W * DPR;
+cv.height = H * DPR;
+cv.style.width = W + "px";
+cv.style.height = H + "px";
+ctx.scale(DPR, DPR);
+
+// ---------- 图元 ----------
+function roundRect(c, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y);
+  c.arcTo(x + w, y, x + w, y + r, r);
+  c.lineTo(x + w, y + h - r);
+  c.arcTo(x + w, y + h, x + w - r, y + h, r);
+  c.lineTo(x + r, y + h);
+  c.arcTo(x, y + h, x, y + h - r, r);
+  c.lineTo(x, y + r);
+  c.arcTo(x, y, x + r, y, r);
+  c.closePath();
+}
+
+function ellipse(c, cx, cy, rx, ry) {
+  c.beginPath();
+  c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+}
+
+// ---------- 状态 ----------
+let snake = null, dir = [1, 0], pending = [], score = 0, food = null;
+let mode = "easy";              // easy | hard
+let state = "menu";             // menu | playing | paused | over
+
+function spawnFood(snk) {
+  while (true) {
+    const p = [Math.floor(Math.random() * COLS),
+               Math.floor(Math.random() * ROWS)];
+    if (!snk.some(s => s[0] === p[0] && s[1] === p[1])) return p;
+  }
+}
+
+function resetGame() {
+  const mx = Math.floor(COLS / 2), my = Math.floor(ROWS / 2);
+  snake = [];
+  for (let i = 0; i < 3; i++) snake.push([mx - i, my]);
+  dir = [1, 0];
+  pending = [];
+  score = 0;
+  food = spawnFood(snake);
+}
+
+const toPx = cell => [cell[0] * CELL, cell[1] * CELL + TOP];
+const center = cell => [cell[0] * CELL + CELL / 2,
+                        cell[1] * CELL + TOP + CELL / 2];
+
+// ---------- 绘制 ----------
+function drawGrid() {
+  ctx.fillStyle = WHITE;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = GRID;
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= W; x += CELL) {
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, TOP);
+    ctx.lineTo(x + 0.5, H);
+    ctx.stroke();
+  }
+  for (let y = TOP; y <= H; y += CELL) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(W, y + 0.5);
+    ctx.stroke();
+  }
+}
+
+function drawFood() {
+  if (!food) return;
+  const [cx, cy] = center(food);
+  const r = CELL / 2 - 2;
+  ctx.fillStyle = FOOD;
+  ellipse(ctx, cx, cy, r, r);
+  ctx.fill();
+  ctx.fillStyle = WHITE;
+  ellipse(ctx, cx - 4, cy - 4, 2, 2);
+  ctx.fill();
+}
+
+function drawSnake() {
+  if (!snake) return;
+
+  // 1. 躯干连杆
+  ctx.strokeStyle = LINK_DARK;
+  ctx.lineWidth = CELL - 7;
+  ctx.lineCap = "round";
+  for (let i = 0; i < snake.length - 1; i++) {
+    const p1 = center(snake[i]);
+    const p2 = center(snake[i + 1]);
+    // 穿墙时相邻两节在画面上相隔很远，不连，避免拉出横贯画面的直线
+    if (Math.abs(p1[0] - p2[0]) > CELL ||
+        Math.abs(p1[1] - p2[1]) > CELL) continue;
+    ctx.beginPath();
+    ctx.moveTo(p1[0], p1[1]);
+    ctx.lineTo(p2[0], p2[1]);
+    ctx.stroke();
+  }
+
+  // 2. 逐节圆柱
+  for (let i = 1; i < snake.length; i++) {
+    const [px, py] = toPx(snake[i]);
+    const shrink = (i === snake.length - 1) ? 3 : 0;
+    const size = CELL - 4 - shrink * 2;
+    ctx.fillStyle = BODY;
+    roundRect(ctx, px + 2 + shrink, py + 2 + shrink, size, size, size / 3);
+    ctx.fill();
+    if (shrink === 0) {
+      ctx.fillStyle = BODY_LIGHT;
+      ellipse(ctx, px + CELL / 2, py + 3 + (CELL - 8) / 4,
+              (CELL - 10) / 2, Math.max(1.5, (CELL - 8) / 4));
+      ctx.fill();
+    }
+  }
+
+  // 3. 蛇头前突
+  const [dx, dy] = dir;
+  const [hx, hy] = center(snake[0]);
+  const cx = hx + dx * Math.floor(CELL / 3);
+  const cy = hy + dy * Math.floor(CELL / 3);
+  const hl = CELL * 3 / 2;
+  const ht = CELL - 2;
+
+  let eyes;
+  if (dx !== 0) {
+    ctx.fillStyle = HEAD_COLOR;
+    ellipse(ctx, cx, cy, hl / 2, ht / 2);
+    ctx.fill();
+    const ex = cx + dx * (hl / 5);
+    const eyr = ht / 4;
+    eyes = [[ex, cy - eyr], [ex, cy + eyr]];
+  } else {
+    ctx.fillStyle = HEAD_COLOR;
+    ellipse(ctx, cx, cy, ht / 2, hl / 2);
+    ctx.fill();
+    const exr = ht / 4;
+    const ey = cy + dy * (hl / 5);
+    eyes = [[cx - exr, ey], [cx + exr, ey]];
+  }
+
+  ctx.fillStyle = EYE;
+  eyes.forEach(([ex, ey]) => {
+    ellipse(ctx, ex, ey, 3, 3);
+    ctx.fill();
+  });
+}
+
+function drawHUD() {
+  ctx.fillStyle = TEXT_CLR;
+  ctx.font = "14px 'Microsoft YaHei', sans-serif";
+  ctx.textBaseline = "top";
+  ctx.textAlign = "start";
+  ctx.fillText("分数: " + score, 12, 13);
+
+  // 模式标签放左边，右上角让给“退出”按钮
+  ctx.fillStyle = TEXT_DIM;
+  ctx.fillText(mode === "easy" ? "简单模式" : "困难模式", 110, 13);
+  ctx.textAlign = "start";
+}
+
+function render() {
+  drawGrid();
+  drawFood();
+  drawSnake();
+  if (state !== "menu") drawHUD();
+}
+
+// ---------- 逻辑 ----------
+function step() {
+  while (pending.length) {
+    const nd = pending.shift();
+    if (nd[0] + dir[0] === 0 && nd[1] + dir[1] === 0) continue;
+    if (nd[0] !== dir[0] || nd[1] !== dir[1]) { dir = nd; break; }
+  }
+
+  let nx = snake[0][0] + dir[0];
+  let ny = snake[0][1] + dir[1];
+
+  if (mode === "easy") {
+    // 简单模式：越界从对面穿出
+    nx = ((nx % COLS) + COLS) % COLS;
+    ny = ((ny % ROWS) + ROWS) % ROWS;
+  } else {
+    // 困难模式：撞墙立即结束
+    if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) {
+      gameOver();
+      return;
+    }
+  }
+
+  // 咬到自己
+  if (snake.slice(0, -1).some(s => s[0] === nx && s[1] === ny)) {
+    gameOver();
+    return;
+  }
+
+  snake.unshift([nx, ny]);
+  if (nx === food[0] && ny === food[1]) {
+    score += 1;
+    food = spawnFood(snake);
+  } else {
+    snake.pop();
+  }
+}
+
+// ---------- 界面 ----------
+const overlay = document.getElementById("overlay");
+const exitBtn = document.getElementById("btn-exit");
+const panels = {
+  start: document.getElementById("panel-start"),
+  mode: document.getElementById("panel-mode"),
+  pause: document.getElementById("panel-pause"),
+  over: document.getElementById("panel-over"),
+};
+
+let modeFrom = "start";         // 模式面板从哪进入：start | pause
+
+function showPanel(name) {
+  Object.values(panels).forEach(p => p.classList.add("hidden"));
+  // 退出按钮只在游戏进行中显示
+  exitBtn.classList.toggle("hidden", name !== null);
+
+  if (name) {
+    panels[name].classList.remove("hidden");
+    overlay.classList.remove("hidden");
+    if (name === "over") {
+      document.getElementById("over-score").textContent = "得分 " + score;
+    }
+    if (name === "pause") {
+      document.getElementById("pause-info").textContent =
+        "当前模式：" + (mode === "easy" ? "简单" : "困难") +
+        "　当前分数：" + score;
+    }
+  } else {
+    overlay.classList.add("hidden");
+  }
+}
+
+let last = performance.now(), acc = 0;
+
+function startGame(m) {
+  mode = m;
+  resetGame();
+  state = "playing";
+  showPanel(null);
+  last = performance.now();
+  acc = 0;
+}
+
+function gameOver() {
+  state = "over";
+  showPanel("over");
+}
+
+function backHome() {
+  state = "menu";
+  snake = null;
+  food = null;
+  score = 0;
+  showPanel("start");
+}
+
+document.getElementById("btn-start").onclick = () => {
+  modeFrom = "start";
+  showPanel("mode");
+};
+
+document.querySelectorAll(".btn-mode").forEach(btn => {
+  btn.onclick = () => startGame(btn.dataset.mode);
+});
+
+// 模式面板返回上一级
+document.getElementById("btn-mode-back").onclick = () => {
+  showPanel(modeFrom === "pause" ? "pause" : "start");
+};
+
+// 游戏中点“退出”：暂停并询问下一步
+document.getElementById("btn-exit").onclick = () => {
+  if (state !== "playing") return;
+  state = "paused";
+  showPanel("pause");
+};
+
+// 退出确认：去选难度
+document.getElementById("btn-pause-mode").onclick = () => {
+  modeFrom = "pause";
+  showPanel("mode");
+};
+
+// 退出确认：回主页
+document.getElementById("btn-pause-home").onclick = backHome;
+
+// 结束界面：返回开始界面
+document.getElementById("btn-menu").onclick = backHome;
+
+// ---------- 输入 ----------
+const KEYS = {
+  arrowup: [0, -1], arrowdown: [0, 1],
+  arrowleft: [-1, 0], arrowright: [1, 0],
+  w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0],
+};
+
+window.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+    e.preventDefault();                 // 防止页面滚动
+  }
+  if (state !== "playing") return;
+  if (KEYS[k]) pending.push(KEYS[k]);
+});
+
+// ---------- 主循环 ----------
+function loop(now) {
+  const dt = now - last;
+  last = now;
+  if (state === "playing") {
+    acc += dt;
+    while (acc >= STEP_MS) {
+      acc -= STEP_MS;
+      step();
+      if (state !== "playing") break;
+    }
+  } else {
+    acc = 0;
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+// 初始画面
+render();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
